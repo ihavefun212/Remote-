@@ -1,0 +1,575 @@
+--===========================================================================--
+-- ⚡ OVERDRIVE // HYPER-HUD X9999 [100% ENGLISH • UNLOCKED EDITION] ⚡
+-- All-in-One Mobile & PC Script:
+-- [1] Quantum Holo Intro X9999 + Top Cyber Toast Notifications
+-- [2] Search / Search... (Tap again to cancel) + Live Object Name Display
+-- [3] Remote Click + Full-Body Remote Touch + Dual Loop (Count & Timer -> 0)
+-- [4] Instant Object Rename + Auto Name Sync
+-- [5] Manual Map Object Finder by Name + Multi-Match Cycler
+-- [6] 100% Unrestricted Free Drag + Minimizable Cyber Orb + Zero Delay Locks
+--===========================================================================--
+
+--===========================================================================--
+-- [MODDABLE CONFIG] ปรับแต่งค่าเริ่มต้นได้อิสระตรงนี้เลย (ไม่มีล็อกขั้นต่ำ)
+--===========================================================================--
+local CONFIG = {
+	PlayIntroAnimation = true,       -- เปิด/ปิด อนิเมชันเปิดตัว X9999
+	PlaySoundEffects = true,         -- เปิด/ปิด เสียงเอฟเฟกต์ Sci-Fi
+	WindowScale = "Auto",            -- "Auto" (ปรับตามจอมือถือ) หรือใส่ตัวเลขเอง เช่น 1.0, 0.85, 1.2
+	DefaultLoopCount = "10",         -- ค่าเริ่มต้นช่องตัวเลข Loop
+	DefaultLoopDelay = "0.05",       -- ค่าเริ่มต้นดีเลย์ (ใส่ "0" หรือ "0.001" ได้อิสระ ไม่มีการล็อก)
+	ZeroDelayBurstPerFrame = 1,      -- เมื่อตั้ง DLY = 0 จะให้ยิงกี่ครั้งต่อ 1 เฟรม (เพิ่มเป็น 3, 5, 10 ได้)
+	DefaultLoopAction = "BOTH",      -- โหมดเริ่มต้นของ Loop: "CLICK" | "TOUCH" | "BOTH"
+	RemoteTouchMethod = "Auto",      -- "Auto" | "FireTouch" (ยิงสัญญาณทั้งตัวละคร) | "PivotBody" (ส่งตัวไปแตะกลับ) | "Both"
+	SearchRayDistance = 999999,      -- ระยะจิ้มเลือกของในแมพแบบไม่จำกัด
+	ParticleCount = 14,              -- จำนวนละอองแสงนีออนลอยในหน้าต่าง GUI
+}
+
+--===========================================================================--
+-- [SERVICES & CLEANUP]
+--===========================================================================--
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local Lighting = game:GetService("Lighting")
+local SoundService = game:GetService("SoundService")
+
+local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
+local Camera = Workspace.CurrentCamera
+
+-- Auto-clean previous instance if executed again
+if _G.OverdriveUtilityCleanup then
+	pcall(_G.OverdriveUtilityCleanup)
+end
+
+local Connections = {}
+local function trackConn(conn)
+	table.insert(Connections, conn)
+	return conn
+end
+
+local State = {
+	IsSearching = false,
+	CurrentTarget = nil,
+	TargetNameConn = nil,
+	TargetAncestryConn = nil,
+
+	IsLooping = false,
+	LoopMode = "Count",              -- "Count" | "Timer"
+	LoopAction = CONFIG.DefaultLoopAction, -- "CLICK" | "TOUCH" | "BOTH"
+	LoopToken = 0,
+
+	MatchedList = {},
+	MatchIndex = 0,
+
+	IsMinimized = false,
+	IsBooting = CONFIG.PlayIntroAnimation,
+	Alive = true,
+}
+
+local Theme = {
+	BgMain = Color3.fromRGB(8, 11, 19),
+	BgCard = Color3.fromRGB(15, 20, 34),
+	BgInput = Color3.fromRGB(10, 14, 25),
+	Cyan = Color3.fromRGB(0, 245, 255),
+	Electric = Color3.fromRGB(45, 125, 255),
+	Magenta = Color3.fromRGB(255, 0, 140),
+	Violet = Color3.fromRGB(150, 45, 255),
+	Green = Color3.fromRGB(0, 255, 165),
+	Amber = Color3.fromRGB(255, 195, 0),
+	Red = Color3.fromRGB(255, 60, 95),
+	TextPrimary = Color3.fromRGB(244, 249, 255),
+	TextDim = Color3.fromRGB(135, 155, 188),
+	DarkText = Color3.fromRGB(7, 10, 18),
+}
+
+local function getSafeGuiParent()
+	local okHui, hui = pcall(function()
+		return gethui and gethui()
+	end)
+	if okHui and hui then
+		return hui
+	end
+	local okCore, coreGui = pcall(function()
+		return game:GetService("CoreGui")
+	end)
+	if okCore and coreGui then
+		local canWrite = pcall(function()
+			local f = Instance.new("Folder")
+			f.Parent = coreGui
+			f:Destroy()
+		end)
+		if canWrite then
+			return coreGui
+		end
+	end
+	return LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local function playSFX(id, volume, pitch)
+	if not CONFIG.PlaySoundEffects then return end
+	task.spawn(function()
+		pcall(function()
+			local s = Instance.new("Sound")
+			s.SoundId = "rbxassetid://" .. tostring(id)
+			s.Volume = volume or 0.35
+			s.PlaybackSpeed = pitch or 1
+			s.Parent = SoundService
+			s:Play()
+			task.delay(2.5, function()
+				if s then s:Destroy() end
+			end)
+		end)
+	end)
+end
+
+local function tween(obj, info, goal)
+	local t = TweenService:Create(obj, info, goal)
+	t:Play()
+	return t
+end
+
+local function addCorner(parent, radius)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius or 8)
+	c.Parent = parent
+	return c
+end
+
+local function addStroke(parent, color, thickness, transparency)
+	local s = Instance.new("UIStroke")
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Color = color or Theme.Cyan
+	s.Thickness = thickness or 1.2
+	s.Transparency = transparency or 0.25
+	s.Parent = parent
+	return s
+end
+
+--===========================================================================--
+-- [SCREEN GUI & 3D HOLOGRAM TARGET RETICLE]
+--===========================================================================--
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "OverdriveHyperHUD_X9999"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.IgnoreGuiInset = true -- 100% full-screen freedom without topbar barrier
+ScreenGui.Parent = getSafeGuiParent()
+
+local IntroBlur = Instance.new("BlurEffect")
+IntroBlur.Name = "OverdriveX9999Blur"
+IntroBlur.Size = 0
+IntroBlur.Parent = Lighting
+
+-- 3D Highlight on locked map object
+local TargetHighlight = Instance.new("Highlight")
+TargetHighlight.Name = "OverdriveTargetHighlight"
+TargetHighlight.FillColor = Theme.Cyan
+TargetHighlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+TargetHighlight.FillTransparency = 0.76
+TargetHighlight.OutlineTransparency = 0.02
+TargetHighlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+TargetHighlight.Enabled = false
+TargetHighlight.Parent = ScreenGui
+
+-- 3D Dual-Ring Hologram Reticle
+local ReticleBillboard = Instance.new("BillboardGui")
+ReticleBillboard.Name = "OverdriveReticle3D"
+ReticleBillboard.Size = UDim2.fromOffset(210, 72)
+ReticleBillboard.StudsOffset = Vector3.new(0, 2.8, 0)
+ReticleBillboard.AlwaysOnTop = true
+ReticleBillboard.Enabled = false
+ReticleBillboard.Parent = ScreenGui
+
+local ReticleOuter = Instance.new("Frame")
+ReticleOuter.Size = UDim2.fromOffset(30, 30)
+ReticleOuter.Position = UDim2.new(0.5, 0, 0, 18)
+ReticleOuter.AnchorPoint = Vector2.new(0.5, 0.5)
+ReticleOuter.BackgroundTransparency = 1
+ReticleOuter.Rotation = 45
+ReticleOuter.Parent = ReticleBillboard
+addStroke(ReticleOuter, Theme.Cyan, 2, 0.05)
+
+local ReticleInner = Instance.new("Frame")
+ReticleInner.Size = UDim2.fromOffset(18, 18)
+ReticleInner.Position = UDim2.new(0.5, 0, 0, 18)
+ReticleInner.AnchorPoint = Vector2.new(0.5, 0.5)
+ReticleInner.BackgroundTransparency = 1
+ReticleInner.Parent = ReticleBillboard
+addStroke(ReticleInner, Theme.Magenta, 1.6, 0.1)
+
+local ReticleCore = Instance.new("Frame")
+ReticleCore.Size = UDim2.fromOffset(6, 6)
+ReticleCore.Position = UDim2.new(0.5, 0, 0, 18)
+ReticleCore.AnchorPoint = Vector2.new(0.5, 0.5)
+ReticleCore.BackgroundColor3 = Theme.Green
+ReticleCore.BorderSizePixel = 0
+ReticleCore.Parent = ReticleBillboard
+addCorner(ReticleCore, 99)
+
+local ReticleTag = Instance.new("TextLabel")
+ReticleTag.Size = UDim2.new(1, 0, 0, 22)
+ReticleTag.Position = UDim2.new(0, 0, 0, 40)
+ReticleTag.BackgroundColor3 = Color3.fromRGB(8, 12, 22)
+ReticleTag.BackgroundTransparency = 0.18
+ReticleTag.Font = Enum.Font.GothamBlack
+ReticleTag.TextSize = 11
+ReticleTag.TextColor3 = Theme.Cyan
+ReticleTag.Text = "🎯 TARGET LOCKED"
+ReticleTag.Parent = ReticleBillboard
+addCorner(ReticleTag, 6)
+addStroke(ReticleTag, Theme.Cyan, 1, 0.35)
+
+--===========================================================================--
+-- [CYBER TOAST NOTIFICATION BANNER (TOP-CENTER ALERT)]
+--===========================================================================--
+local ToastHolder = Instance.new("Frame")
+ToastHolder.Name = "CyberToastBanner"
+ToastHolder.Size = UDim2.fromOffset(360, 38)
+ToastHolder.Position = UDim2.new(0.5, 0, 0, -60)
+ToastHolder.AnchorPoint = Vector2.new(0.5, 0)
+ToastHolder.BackgroundColor3 = Color3.fromRGB(10, 14, 26)
+ToastHolder.BackgroundTransparency = 0.08
+ToastHolder.BorderSizePixel = 0
+ToastHolder.ZIndex = 40
+ToastHolder.Parent = ScreenGui
+addCorner(ToastHolder, 10)
+local ToastStroke = addStroke(ToastHolder, Theme.Cyan, 1.6, 0.1)
+
+local ToastAccent = Instance.new("Frame")
+ToastAccent.Size = UDim2.new(0, 4, 1, -10)
+ToastAccent.Position = UDim2.new(0, 6, 0.5, 0)
+ToastAccent.AnchorPoint = Vector2.new(0, 0.5)
+ToastAccent.BackgroundColor3 = Theme.Cyan
+ToastAccent.BorderSizePixel = 0
+ToastAccent.ZIndex = 41
+ToastAccent.Parent = ToastHolder
+addCorner(ToastAccent, 99)
+
+local ToastLabel = Instance.new("TextLabel")
+ToastLabel.Size = UDim2.new(1, -24, 1, 0)
+ToastLabel.Position = UDim2.new(0, 18, 0, 0)
+ToastLabel.BackgroundTransparency = 1
+ToastLabel.Font = Enum.Font.GothamBlack
+ToastLabel.TextSize = 12
+ToastLabel.TextXAlignment = Enum.TextXAlignment.Left
+ToastLabel.TextTruncate = Enum.TextTruncate.AtEnd
+ToastLabel.TextColor3 = Theme.TextPrimary
+ToastLabel.Text = "⚡ SYSTEM READY"
+ToastLabel.ZIndex = 41
+ToastLabel.Parent = ToastHolder
+
+local toastToken = 0
+local function pushToast(message, accentColor, holdTime)
+	toastToken += 1
+	local myToken = toastToken
+	local col = accentColor or Theme.Cyan
+	ToastLabel.Text = message
+	ToastStroke.Color = col
+	ToastAccent.BackgroundColor3 = col
+	ToastHolder.Position = UDim2.new(0.5, 0, 0, -55)
+	tween(ToastHolder, TweenInfo.new(0.32, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+		Position = UDim2.new(0.5, 0, 0, 16),
+	})
+	task.delay(holdTime or 2.8, function()
+		if toastToken == myToken and State.Alive and ToastHolder.Parent then
+			tween(ToastHolder, TweenInfo.new(0.26, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+				Position = UDim2.new(0.5, 0, 0, -60),
+			})
+		end
+	end)
+end
+
+--===========================================================================--
+-- [UI INTERACTION FX: RIPPLE, SPRING & INPUT GLOW]
+--===========================================================================--
+local function attachButtonFX(btn, rippleColor)
+	btn.AutoButtonColor = false
+	btn.ClipsDescendants = true
+
+	local sc = Instance.new("UIScale")
+	sc.Parent = btn
+
+	btn.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+			tween(sc, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 0.93 })
+
+			local ripple = Instance.new("Frame")
+			local rx = input.Position.X - btn.AbsolutePosition.X
+			local ry = input.Position.Y - btn.AbsolutePosition.Y
+			ripple.Position = UDim2.fromOffset(rx, ry)
+			ripple.AnchorPoint = Vector2.new(0.5, 0.5)
+			ripple.Size = UDim2.fromOffset(0, 0)
+			ripple.BackgroundColor3 = rippleColor or Color3.fromRGB(255, 255, 255)
+			ripple.BackgroundTransparency = 0.42
+			ripple.BorderSizePixel = 0
+			ripple.ZIndex = btn.ZIndex + 2
+			addCorner(ripple, 999)
+			ripple.Parent = btn
+
+			local maxD = math.max(btn.AbsoluteSize.X, btn.AbsoluteSize.Y) * 2.3
+			tween(ripple, TweenInfo.new(0.4, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+				Size = UDim2.fromOffset(maxD, maxD),
+				BackgroundTransparency = 1,
+			})
+			task.delay(0.42, function()
+				if ripple then ripple:Destroy() end
+			end)
+		end
+	end)
+
+	btn.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+			tween(sc, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 })
+		end
+	end)
+end
+
+local function attachInputFocusFX(box, stroke, baseColor)
+	box.Focused:Connect(function()
+		playSFX(6895079853, 0.2, 1.4)
+		tween(stroke, TweenInfo.new(0.18), { Thickness = 1.9, Transparency = 0, Color = Theme.Cyan })
+	end)
+	box.FocusLost:Connect(function()
+		tween(stroke, TweenInfo.new(0.22), { Thickness = 1.1, Transparency = 0.48, Color = baseColor })
+	end)
+end
+
+local function shakeElement(guiObj)
+	task.spawn(function()
+		local orig = guiObj.Position
+		for _, off in ipairs({ -6, 6, -4, 4, -2, 0 }) do
+			if not guiObj or not guiObj.Parent then return end
+			guiObj.Position = UDim2.new(orig.X.Scale, orig.X.Offset + off, orig.Y.Scale, orig.Y.Offset)
+			task.wait(0.028)
+		end
+		if guiObj and guiObj.Parent then
+			guiObj.Position = orig
+		end
+	end)
+end
+
+--===========================================================================--
+-- [MAIN HUD WINDOW & AMBIENT CYBER MATRIX]
+--===========================================================================--
+local WIN_W, WIN_H = 480, 366
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainHyperHUD"
+MainFrame.Size = UDim2.fromOffset(WIN_W, WIN_H)
+MainFrame.Position = UDim2.fromScale(0.5, 0.5)
+MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+MainFrame.BackgroundColor3 = Theme.BgMain
+MainFrame.BackgroundTransparency = 0.05
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true
+MainFrame.Visible = false
+MainFrame.Parent = ScreenGui
+addCorner(MainFrame, 15)
+
+local BgSheen = Instance.new("UIGradient")
+BgSheen.Rotation = 135
+BgSheen.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(16, 22, 38)),
+	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(9, 12, 22)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(18, 12, 30)),
+})
+BgSheen.Parent = MainFrame
+
+local ResponsiveScale = Instance.new("UIScale")
+ResponsiveScale.Parent = MainFrame
+
+local AnimScale = Instance.new("UIScale")
+AnimScale.Scale = 0.01
+AnimScale.Parent = MainFrame
+
+local function computeWindowScale()
+	if typeof(CONFIG.WindowScale) == "number" then
+		return CONFIG.WindowScale
+	end
+	Camera = Workspace.CurrentCamera
+	if not Camera then return 1 end
+	local vp = Camera.ViewportSize
+	local sx = (vp.X * 0.88) / WIN_W
+	local sy = (vp.Y * 0.86) / WIN_H
+	return math.clamp(math.min(sx, sy), 0.62, 1.08)
+end
+
+local function refreshResponsiveScale()
+	ResponsiveScale.Scale = computeWindowScale()
+end
+refreshResponsiveScale()
+if Camera then
+	trackConn(Camera:GetPropertyChangedSignal("ViewportSize"):Connect(refreshResponsiveScale))
+end
+
+-- Hyper-Spectrum Rotating Neon Border
+local MainStroke = addStroke(MainFrame, Color3.fromRGB(255, 255, 255), 2.4, 0.02)
+local MainBorderGradient = Instance.new("UIGradient")
+MainBorderGradient.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0.00, Theme.Cyan),
+	ColorSequenceKeypoint.new(0.25, Theme.Electric),
+	ColorSequenceKeypoint.new(0.50, Theme.Violet),
+	ColorSequenceKeypoint.new(0.75, Theme.Magenta),
+	ColorSequenceKeypoint.new(1.00, Theme.Cyan),
+})
+MainBorderGradient.Parent = MainStroke
+
+-- Outer Cyber Corner Armor Brackets
+for _, cfg in ipairs({
+	{ Vector2.new(0, 0), UDim2.new(0, -5, 0, -5) },
+	{ Vector2.new(1, 0), UDim2.new(1, 5, 0, -5) },
+	{ Vector2.new(0, 1), UDim2.new(0, -5, 1, 5) },
+	{ Vector2.new(1, 1), UDim2.new(1, 5, 1, 5) },
+}) do
+	local cFrame = Instance.new("Frame")
+	cFrame.Size = UDim2.fromOffset(14, 14)
+	cFrame.AnchorPoint = cfg[1]
+	cFrame.Position = cfg[2]
+	cFrame.BackgroundTransparency = 1
+	cFrame.Parent = MainFrame
+	addCorner(cFrame, 4)
+	addStroke(cFrame, Theme.Cyan, 2, 0.12)
+end
+
+local ClipSurface = Instance.new("Frame")
+ClipSurface.Size = UDim2.fromScale(1, 1)
+ClipSurface.BackgroundTransparency = 1
+ClipSurface.ClipsDescendants = true
+ClipSurface.Parent = MainFrame
+addCorner(ClipSurface, 15)
+
+-- Dual Laser Scanline Sweep
+local Scanline = Instance.new("Frame")
+Scanline.Size = UDim2.new(1, 0, 0, 34)
+Scanline.Position = UDim2.new(0, 0, -0.15, 0)
+Scanline.BackgroundColor3 = Theme.Cyan
+Scanline.BackgroundTransparency = 0.92
+Scanline.BorderSizePixel = 0
+Scanline.ZIndex = 1
+Scanline.Parent = ClipSurface
+local scanGrad = Instance.new("UIGradient", Scanline)
+scanGrad.Rotation = 90
+scanGrad.Transparency = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 1),
+	NumberSequenceKeypoint.new(0.5, 0.84),
+	NumberSequenceKeypoint.new(1, 1),
+})
+
+-- Floating Cyber Particles Inside Window
+local Particles = {}
+for i = 1, CONFIG.ParticleCount do
+	local dot = Instance.new("Frame")
+	local sz = math.random(2, 4)
+	dot.Size = UDim2.fromOffset(sz, sz)
+	dot.Position = UDim2.fromScale(math.random() * 0.96 + 0.02, math.random())
+	dot.BackgroundColor3 = (i % 2 == 0) and Theme.Cyan or Theme.Magenta
+	dot.BackgroundTransparency = math.random(55, 80) / 100
+	dot.BorderSizePixel = 0
+	dot.ZIndex = 1
+	dot.Parent = ClipSurface
+	addCorner(dot, 99)
+	table.insert(Particles, {
+		Node = dot,
+		X = dot.Position.X.Scale,
+		Y = dot.Position.Y.Scale,
+		Speed = 0.04 + math.random() * 0.08,
+	})
+end
+
+--===========================================================================--
+-- [HEADER BAR]
+--===========================================================================--
+local HeaderBar = Instance.new("Frame")
+HeaderBar.Name = "HeaderBar"
+HeaderBar.Size = UDim2.new(1, 0, 0, 38)
+HeaderBar.BackgroundColor3 = Color3.fromRGB(14, 19, 34)
+HeaderBar.BackgroundTransparency = 0.12
+HeaderBar.BorderSizePixel = 0
+HeaderBar.ZIndex = 3
+HeaderBar.Parent = ClipSurface
+addCorner(HeaderBar, 12)
+
+local StatusDot = Instance.new("Frame")
+StatusDot.Size = UDim2.fromOffset(9, 9)
+StatusDot.Position = UDim2.new(0, 13, 0.5, 0)
+StatusDot.AnchorPoint = Vector2.new(0, 0.5)
+StatusDot.BackgroundColor3 = Theme.Cyan
+StatusDot.BorderSizePixel = 0
+StatusDot.ZIndex = 4
+StatusDot.Parent = HeaderBar
+addCorner(StatusDot, 99)
+
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Size = UDim2.new(1, -145, 1, 0)
+TitleLabel.Position = UDim2.new(0, 28, 0, 0)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Font = Enum.Font.GothamBlack
+TitleLabel.TextSize = 13
+TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+TitleLabel.TextColor3 = Theme.TextPrimary
+TitleLabel.Text = "⚡ OVERDRIVE // HYPER-HUD X9999"
+TitleLabel.ZIndex = 4
+TitleLabel.Parent = HeaderBar
+
+local TitleGrad = Instance.new("UIGradient")
+TitleGrad.Color = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+	ColorSequenceKeypoint.new(0.55, Theme.Cyan),
+	ColorSequenceKeypoint.new(1, Theme.Magenta),
+})
+TitleGrad.Parent = TitleLabel
+
+-- Recenter Window Button (⌖)
+local RecenterBtn = Instance.new("TextButton")
+RecenterBtn.Size = UDim2.fromOffset(28, 24)
+RecenterBtn.Position = UDim2.new(1, -100, 0.5, 0)
+RecenterBtn.AnchorPoint = Vector2.new(0, 0.5)
+RecenterBtn.BackgroundColor3 = Color3.fromRGB(22, 30, 50)
+RecenterBtn.Font = Enum.Font.GothamBlack
+RecenterBtn.TextSize = 13
+RecenterBtn.TextColor3 = Theme.TextPrimary
+RecenterBtn.Text = "⌖"
+RecenterBtn.ZIndex = 5
+RecenterBtn.Parent = HeaderBar
+addCorner(RecenterBtn, 6)
+addStroke(RecenterBtn, Theme.Electric, 1, 0.45)
+attachButtonFX(RecenterBtn, Theme.Cyan)
+
+-- Minimize Button (—)
+local MinimizeBtn = Instance.new("TextButton")
+MinimizeBtn.Size = UDim2.fromOffset(28, 24)
+MinimizeBtn.Position = UDim2.new(1, -67, 0.5, 0)
+MinimizeBtn.AnchorPoint = Vector2.new(0, 0.5)
+MinimizeBtn.BackgroundColor3 = Color3.fromRGB(22, 32, 54)
+MinimizeBtn.Font = Enum.Font.GothamBlack
+MinimizeBtn.TextSize = 14
+MinimizeBtn.TextColor3 = Theme.Cyan
+MinimizeBtn.Text = "—"
+MinimizeBtn.ZIndex = 5
+MinimizeBtn.Parent = HeaderBar
+addCorner(MinimizeBtn, 6)
+addStroke(MinimizeBtn, Theme.Cyan, 1, 0.4)
+attachButtonFX(MinimizeBtn, Theme.Cyan)
+
+-- Close Button (✕)
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.fromOffset(28, 24)
+CloseBtn.Position = UDim2.new(1, -34, 0.5, 0)
+CloseBtn.AnchorPoint = Vector2.new(0, 0.5)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(46, 18, 30)
+CloseBtn.Font = Enum.Font.GothamBlack
+CloseBtn.TextSize = 13
+CloseBtn.TextColor3 = Theme.Red
+CloseBtn.Text = "✕"
+CloseBtn.ZIndex = 5
+CloseBtn.Parent = HeaderBar
+addCorner(CloseBtn, 6)
+addStroke(CloseBtn, Theme.Red, 1, 0.4)
+attachButtonFX(CloseBtn, Theme.Red)
+
+local HeaderDivider = Instance.new("Frame")
+HeaderDivider.Size = UDim2.new(1, -20, 0, 1)
+HeaderDivid
